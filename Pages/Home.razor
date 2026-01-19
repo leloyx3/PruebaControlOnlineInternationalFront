@@ -1,0 +1,304 @@
+﻿@page "/"
+@inject TaskApp.Ui.Services.TasksApi Api
+@using TaskApp.Ui.Services
+@using Microsoft.AspNetCore.Components.Forms
+
+<h3>Tasks</h3>
+
+<div class="grid">
+    <div class="card">
+        <h4>Nueva tarea</h4>
+
+        <input @bind="name" placeholder="Name" />
+        <input @bind="desc" placeholder="Description" />
+        <input type="number" @bind="priority" min="1" max="5" />
+
+        <select @bind="status">
+            <option value="@TaskApp.Ui.Services.TaskStatus.ToDo">ToDo</option>
+            <option value="@TaskApp.Ui.Services.TaskStatus.InProgress">InProgress</option>
+            <option value="@TaskApp.Ui.Services.TaskStatus.Done">Done</option>
+        </select>
+
+        <button @onclick="Create">Create</button>
+
+        <hr />
+
+        <h4>Listado</h4>
+
+        @if (items is null)
+        {
+            <p>Loading...</p>
+        }
+        else if (items.Count == 0)
+        {
+            <p>No hay tareas.</p>
+        }
+        else
+        {
+            <ul class="list">
+                @foreach (var t in items)
+                {
+                    <li class="row @(selectedId == t.Id ? "active" : "")">
+                        <div class="row-main">
+                            <b>@t.Name</b>
+                            <div class="meta">@t.Status · P@t.Priority</div>
+                        </div>
+
+                        <button @onclick="() => Select(t.Id)">Ver</button>
+                    </li>
+                }
+            </ul>
+        }
+    </div>
+
+    <div class="card">
+        <h4>Detalle</h4>
+
+        @if (selected is null)
+        {
+            <p>Selecciona una tarea para ver detalles.</p>
+        }
+        else
+        {
+            @* --- Datos / Edición --- *@
+            @if (!isEditing)
+            {
+                <p><b>@selected.Name</b></p>
+                <p>@(string.IsNullOrWhiteSpace(selected.Description) ? "(Sin descripción)" : selected.Description)</p>
+                <p>Estado: <b>@selected.Status</b></p>
+                <p>Prioridad: <b>@selected.Priority</b></p>
+
+                <button @onclick="StartEdit">Edit</button>
+            }
+            else
+            {
+                <input @bind="editName" placeholder="Name" />
+                <input @bind="editDesc" placeholder="Description" />
+                <input type="number" @bind="editPriority" min="1" max="5" />
+
+                <select @bind="editStatus">
+                    <option value="@TaskApp.Ui.Services.TaskStatus.ToDo">ToDo</option>
+                    <option value="@TaskApp.Ui.Services.TaskStatus.InProgress">InProgress</option>
+                    <option value="@TaskApp.Ui.Services.TaskStatus.Done">Done</option>
+                </select>
+
+                <button @onclick="SaveEdit">Save</button>
+                <button @onclick="CancelEdit">Cancel</button>
+            }
+
+            @* --- PDF (siempre visible) --- *@
+
+            <hr />
+
+            <h4>PDF</h4>
+
+            <InputFile OnChange="UploadPdf" accept="application/pdf" />
+
+            @if (!string.IsNullOrWhiteSpace(message))
+            {
+                <p>@message</p>
+            }
+
+            @if (selected.HasPdf)
+            {
+                <p>
+                    <a href="@PdfUrl(selected.Id)" target="_blank">Ver/descargar PDF</a>
+                </p>
+            }
+            else
+            {
+                <p>No tiene PDF.</p>
+            }
+
+            <hr />
+
+            <button class="danger" @onclick="() => DeleteSelected()">Delete</button>
+        }
+    </div>
+</div>
+
+<style>
+    .grid {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 16px;
+    }
+
+    .card {
+        border: 1px solid #ddd;
+        padding: 16px;
+        border-radius: 10px;
+    }
+
+    .list {
+        list-style: none;
+        padding-left: 0;
+        margin: 0;
+    }
+
+    .row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 10px;
+        border-bottom: 1px solid #eee;
+    }
+
+        .row.active {
+            background: #f6f6f6;
+        }
+
+    .row-main {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+    }
+
+    .meta {
+        font-size: 12px;
+        opacity: 0.7;
+    }
+
+    input, select {
+        display: block;
+        width: 100%;
+        margin: 6px 0;
+        padding: 8px;
+    }
+
+    button {
+        padding: 8px 10px;
+    }
+
+    .danger {
+        background: #b00020;
+        color: white;
+        border: none;
+    }
+</style>
+
+@code {
+    List<TaskResponse>? items;
+
+    Guid? selectedId;
+    TaskResponse? selected;
+
+    bool isEditing = false;
+
+    string name = "";
+    string desc = "";
+    int priority = 1;
+
+    string editName = "";
+    string editDesc = "";
+    int editPriority = 1;
+
+    TaskApp.Ui.Services.TaskStatus status = TaskApp.Ui.Services.TaskStatus.ToDo;
+    TaskApp.Ui.Services.TaskStatus editStatus = TaskApp.Ui.Services.TaskStatus.ToDo;
+
+    string? message;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await Reload();
+    }
+
+    async Task Reload()
+    {
+        items = await Api.List();
+        if (selectedId.HasValue && items is not null)
+        {
+            selected = items.FirstOrDefault(x => x.Id == selectedId.Value);
+            if (selected is null) selectedId = null;
+        }
+    }
+
+    void StartEdit()
+    {
+        if (selected is null) return;
+
+        isEditing = true;
+        editName = selected.Name;
+        editDesc = selected.Description ?? "";
+        editPriority = selected.Priority;
+        editStatus = selected.Status;
+        message = null;
+    }
+
+    void CancelEdit()
+    {
+        isEditing = false;
+        message = null;
+    }
+
+    void Select(Guid id)
+    {
+        selectedId = id;
+        selected = items?.FirstOrDefault(x => x.Id == id);
+        isEditing = false;
+        message = null;
+    }
+
+    async Task Create()
+    {
+        await Api.Create(new(name, string.IsNullOrWhiteSpace(desc) ? null : desc, priority, status));
+        name = ""; desc = ""; priority = 1; status = TaskApp.Ui.Services.TaskStatus.ToDo;
+        await Reload();
+    }
+
+    async Task UploadPdf(InputFileChangeEventArgs e)
+    {
+        message = null;
+
+        if (selectedId is null || selected is null)
+        {
+            message = "Selecciona una tarea primero.";
+            return;
+        }
+
+        var file = e.File;
+        if (file is null) return;
+
+        if (!string.Equals(file.ContentType, "application/pdf", StringComparison.OrdinalIgnoreCase))
+        {
+            message = "Solo PDF.";
+            return;
+        }
+
+        await Api.UploadPdf(selectedId.Value, file);
+        message = "PDF subido.";
+        await Reload();
+    }
+
+    async Task DeleteSelected()
+    {
+        if (selectedId is null) return;
+
+        await Api.Delete(selectedId.Value);
+        selectedId = null;
+        selected = null;
+        await Reload();
+    }
+
+    async Task SaveEdit()
+    {
+        if (selectedId is null) return;
+
+        await Api.Update(selectedId.Value,
+            new TaskUpdateRequest(
+                editName,
+                string.IsNullOrWhiteSpace(editDesc) ? null : editDesc,
+                editPriority,
+                editStatus
+            )
+        );
+
+        isEditing = false;
+        message = "Actualizado.";
+        await Reload();
+
+        selected = items?.FirstOrDefault(x => x.Id == selectedId.Value);
+    }
+
+    string PdfUrl(Guid id) => $"https://localhost:7049/api/tasks/{id}/pdf";
+}
